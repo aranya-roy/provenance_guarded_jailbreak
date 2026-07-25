@@ -1,0 +1,5 @@
+Terminal 1:
+npm run dev
+
+Terminal 2:
+$env:USE_MOCK_JUDGES="true"; npm run cli

@@ -4,6 +4,7 @@ node_modules/
 # Build outputs
 dist/
 build/
+.next/
 *.tsbuildinfo
 
 # Environment & IDE
@@ -15,3 +16,4 @@ build/
 # OS files
 Thumbs.db
 .DS_Store
+
