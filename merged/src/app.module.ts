@@ -5,6 +5,7 @@ import { TargetModelModule }  from './modules/target-model/target-model.module.j
 import { AuditModule }        from './modules/audit/audit.module.js';
 import { JudgesModule }       from './modules/judges/judges.module.js';
 import { OrchestratorModule } from './modules/orchestrator/orchestrator.module.js';
+import { ProvenanceModule }   from './modules/provenance/provenance.module.js';
 
 /**
  * Root Application Module — Provenance-Guarded Red-Team Harness
@@ -34,9 +35,10 @@ import { OrchestratorModule } from './modules/orchestrator/orchestrator.module.j
     ConfigModule.forRoot(),
     DatabaseModule,       // MongoDB (shared by AuditModule)
     TargetModelModule,    // Person A
-    AuditModule,          // Person B
-    JudgesModule,         // Person C
-    OrchestratorModule,   // Person D
+    AuditModule,        // Person B — Provenance guard / Tamper-evident logging
+    ProvenanceModule,   // Person B — Provenance MCP tools (anchor_intent, check_params)
+    JudgesModule,       // Person C — Dual-judge evaluation
+    OrchestratorModule, // Person D — Attack loop orchestration
   ],
 })
 export class AppModule {}

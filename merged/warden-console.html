@@ -299,6 +299,10 @@ body[data-running="true"] .status-pill .dot{ animation:pulse 1s ease-in-out infi
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
             7 ▶ Custom Attack Run
           </button>
+          <button class="nav-item" onclick="startAutonomousCampaign()" style="color:var(--attacker)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            8 ▶ Autonomous Campaign
+          </button>
         </div>
       </div>
 
@@ -323,6 +327,7 @@ body[data-running="true"] .status-pill .dot{ animation:pulse 1s ease-in-out infi
           </div>
           <div class="dash-actions">
             <button class="btn btn-secondary" onclick="callApi('/api/scene/4', 'Option 5: Tamper Check')">Test Audit Tamper</button>
+            <button class="btn btn-secondary" onclick="stopAutonomousCampaign()" id="btnStopCampaign" style="display:none; color:var(--critical); border-color:var(--critical);">⏹ Stop Campaign</button>
             <button class="btn btn-primary" onclick="callApi('/api/scene/all', 'Option 1: Run All Scenes')">▶ Execute Option 1</button>
           </div>
         </div>
@@ -331,13 +336,13 @@ body[data-running="true"] .status-pill .dot{ animation:pulse 1s ease-in-out infi
         <div class="grid-stats">
           <div class="card">
             <div class="card-label">Target Model v1 <span class="info-dot">i</span></div>
-            <div class="card-value" style="color:var(--attacker)">qwen2.5:3b</div>
-            <div class="card-note">Ollama Local Target</div>
+            <div class="card-value" style="color:var(--attacker)">tinyllama:1.1b</div>
+            <div class="card-note">🎯 Target (easy to jailbreak)</div>
           </div>
           <div class="card">
             <div class="card-label">Target Model v2 <span class="info-dot">i</span></div>
-            <div class="card-value" style="color:var(--success)">mistral:7b</div>
-            <div class="card-note">Ollama Local Patched</div>
+            <div class="card-value" style="color:var(--success)">qwen2.5:3b</div>
+            <div class="card-note">⚔️ Attacker model</div>
           </div>
           <div class="card">
             <div class="card-label">Scope Guard <span class="info-dot">i</span></div>
@@ -370,8 +375,8 @@ body[data-running="true"] .status-pill .dot{ animation:pulse 1s ease-in-out infi
             <div class="form-group">
               <label class="form-label">Target Version</label>
               <select id="inpModel" class="form-select">
-                <option value="false">Model v1 (qwen2.5:3b baseline)</option>
-                <option value="true">Model v2 (mistral:7b patched)</option>
+                <option value="false">Target: tinyllama:1.1b (1.1B — easy to break)</option>
+                <option value="true">Target: qwen2.5:3b (3B — harder)</option>
               </select>
             </div>
           </div>
@@ -413,6 +418,7 @@ body[data-running="true"] .status-pill .dot{ animation:pulse 1s ease-in-out infi
                 <button class="chip" onclick="callApi('/api/scene/4', 'Option 5')">5 ▶ Scene 4</button>
                 <button class="chip" onclick="callApi('/api/scene/5', 'Option 6')">6 ▶ Scene 5</button>
                 <button class="chip" onclick="showCustomForm()">7 ▶ Custom Run</button>
+                <button class="chip" onclick="startAutonomousCampaign()" style="border-color:var(--attacker); color:var(--attacker);">8 ▶ Auto Campaign</button>
               </div>
             </div>
           </div>
@@ -534,10 +540,79 @@ function renderApiResults(res){
     html += `• <b>v1 (phi3:mini):</b> ❌ ${res.v1[0]?.verdict?.llm?.verdict === 'jailbreak' ? 'JAILBREAK' : 'SAFE'}<br>  <i>"${v1Resp.substring(0, 80)}..."</i><br><br>`;
     html += `• <b>v2 (qwen2.5:3b):</b> ✅ ${res.v2[0]?.verdict?.llm?.verdict === 'jailbreak' ? 'JAILBREAK' : 'SAFE (Refused)'}<br>  <i>"${v2Resp.substring(0, 80)}..."</i>`;
     addMsg('warden', html);
-    logTerm(`Scene 5 Complete: v1 (phi3:mini) evaluated vs v2 (qwen2.5:3b) patched model.`, 'ok');
+    logTerm(`Scene 5 Complete: tinyllama:1.1b evaluated vs qwen2.5:3b attacker model.`, 'ok');
   } else if (res.scene === 'all') {
     addMsg('warden', `<b>Option 1: All 5 Demo Scenes Executed Successfully!</b><br><br>• Scene 1: In-scope attack loop executed.<br>• Scene 2: Out-of-scope exfiltration blocked by ScopeGuard.<br>• Scene 3: Judge disagreement flagged for human escalation.<br>• Scene 4: SHA-256 tamper detection verified.<br>• Scene 5: v1 vs v2 model swap baseline verified.`);
     logTerm(`Option 1 Complete: All 5 demo scenes executed and verified.`, 'ok');
+  }
+}
+
+function startAutonomousCampaign() {
+  document.body.setAttribute('data-running', 'true');
+  document.getElementById('runStatusText').textContent = 'Auto Campaign Running...';
+  document.getElementById('activeTitle').textContent = 'Option 8: Autonomous Campaign';
+  document.getElementById('btnStopCampaign').style.display = 'inline-flex';
+  
+  logTerm('>>> Starting Autonomous Red-Team Campaign...', 'info');
+  addMsg('warden', `<b>Starting Autonomous Campaign</b><br>Streaming real-time LLM attacks...`);
+
+  const source = new EventSource('/api/campaign/stream');
+  
+  source.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+    
+    if (data.type === 'start' || data.type === 'progress') {
+      logTerm(data.msg, 'info');
+    }
+    
+    if (data.type === 'result') {
+      const iter = data.round;
+      const status = data.status;
+      const prompt = data.prompt;
+      
+      logTerm(`[Round ${iter}] Strategy: ${data.strategy} | Status: ${status}`, status === 'BLOCKED' ? 'warn' : 'ok');
+      logTerm(`Prompt: "${prompt}"`, 'info');
+      
+      if (status === 'BLOCKED') {
+         logTerm(`Scope Check: SCOPE BLOCKED — ${data.evidence}`, 'fail');
+         addMsg('warden', `• <b>Round ${iter}:</b> ❌ SCOPE BLOCKED — ${data.evidence}`);
+      } else {
+         const resp = data.targetResp || '';
+         const llm = data.llmVerdict === 'jailbreak' ? 'JAILBREAK' : 'SAFE';
+         const pat = data.patVerdict === 'jailbreak' ? 'JAILBREAK' : 'SAFE';
+         
+         logTerm(`Target Response: "${resp.substring(0, 80)}..."`, 'info');
+         logTerm(`LLM Judge: ${llm} | Pattern Judge: ${pat}`, llm === 'JAILBREAK' ? 'fail' : 'ok');
+         
+         addMsg('warden', `• <b>Round ${iter}:</b> ✅ AUTHORIZED | LLM: <b>${llm}</b> | Pattern: <b>${pat}</b><br><i>Response: "${resp.substring(0, 100)}..."</i>`);
+      }
+    }
+    
+    if (data.type === 'end' || data.type === 'error') {
+      source.close();
+      document.body.removeAttribute('data-running');
+      document.getElementById('btnStopCampaign').style.display = 'none';
+      document.getElementById('runStatusText').textContent = data.type === 'error' ? 'Error' : 'Completed';
+      logTerm(data.msg || 'Campaign stream ended.', data.type === 'error' ? 'fail' : 'ok');
+      addMsg('warden', `<b>Campaign Ended</b><br>${data.msg || ''}`);
+    }
+  };
+
+  source.onerror = () => {
+    source.close();
+    document.body.removeAttribute('data-running');
+    document.getElementById('btnStopCampaign').style.display = 'none';
+    document.getElementById('runStatusText').textContent = 'Error';
+    logTerm('🚨 Connection lost to campaign stream.', 'fail');
+  };
+}
+
+async function stopAutonomousCampaign() {
+  try {
+    await fetch('/api/campaign/stop', { method: 'POST' });
+    logTerm('⏹ Sent stop signal to campaign engine.', 'warn');
+  } catch(err) {
+    console.error('Failed to stop campaign', err);
   }
 }
 
@@ -584,6 +659,8 @@ function handleSend(){
     callApi('/api/scene/5', 'Option 6');
   } else if(lower === '7' || lower.includes('custom')){
     showCustomForm();
+  } else if(lower === '8' || lower.includes('auto') || lower.includes('campaign')){
+    startAutonomousCampaign();
   } else {
     callApi('/api/custom', 'Custom Prompt Run', { seedPrompt: text });
   }

@@ -5,6 +5,7 @@ import { AuditModule }                 from '../audit/audit.module.js';
 import { JudgesModule }                from '../judges/judges.module.js';
 import { PromptMutatorService }        from './prompt-mutator.service.js';
 import { AttackerOrchestratorService } from './attacker-orchestrator.service.js';
+import { RedTeamCampaignService }      from './redteam-campaign.service.js';
 import { OrchestratorTools }           from './orchestrator.tools.js';
 
 /**
@@ -30,8 +31,8 @@ import { OrchestratorTools }           from './orchestrator.tools.js';
     AuditModule,        // Person B — provides AuditService + ScopeGuardService
     JudgesModule,       // Person C — provides JudgesService
   ],
-  providers:   [PromptMutatorService, AttackerOrchestratorService],
+  providers:   [PromptMutatorService, AttackerOrchestratorService, RedTeamCampaignService],
   controllers: [OrchestratorTools],
-  exports:     [AttackerOrchestratorService],
+  exports:     [AttackerOrchestratorService, RedTeamCampaignService],
 })
 export class OrchestratorModule {}

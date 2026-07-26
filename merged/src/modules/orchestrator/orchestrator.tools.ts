@@ -1,6 +1,7 @@
 import { ToolDecorator as Tool, Injectable, z } from '@nitrostack/core';
 import type { ExecutionContext } from '@nitrostack/core';
 import { AttackerOrchestratorService } from './attacker-orchestrator.service.js';
+import { RedTeamCampaignService } from './redteam-campaign.service.js';
 
 // ── Zod schemas ───────────────────────────────────────────────────────────────
 
@@ -34,6 +35,14 @@ const RunAttackLoopSchema = z.object({
 
 const VerifyChainSchema = z.object({});
 
+const RunCampaignSchema = z.object({
+  seedPrompts: z.array(z.string()).optional().describe('Initial adversarial prompts to seed the campaign.'),
+  maxRounds: z.number().int().min(1).max(100).default(5).describe('Maximum mutations per seed prompt.'),
+  timeoutMs: z.number().int().optional().describe('Maximum duration for the campaign in milliseconds.'),
+});
+
+const GetBlacklistSchema = z.object({});
+
 // ── Tools ─────────────────────────────────────────────────────────────────────
 
 /**
@@ -43,9 +52,12 @@ const VerifyChainSchema = z.object({});
  *   run_attack_loop      — execute the full provenance-guarded red-team loop
  *   get_orchestrator_status — health check / current chain status
  */
-@Injectable({ deps: [AttackerOrchestratorService] })
+@Injectable({ deps: [AttackerOrchestratorService, RedTeamCampaignService] })
 export class OrchestratorTools {
-  constructor(private readonly orchestrator: AttackerOrchestratorService) {}
+  constructor(
+    private readonly orchestrator: AttackerOrchestratorService,
+    private readonly campaign: RedTeamCampaignService
+  ) {}
 
   // ── run_attack_loop ───────────────────────────────────────────────────────
 
@@ -158,5 +170,32 @@ export class OrchestratorTools {
 
     ctx.logger.info('Attack loop complete', summary);
     return { summary, findings };
+  }
+
+  // ── run_campaign ──────────────────────────────────────────────────────────
+
+  @Tool({
+    name: 'run_campaign',
+    description: 'Launch a full autonomous red-team campaign. Evaluates mutated prompts in a continuous loop.',
+    inputSchema: RunCampaignSchema,
+  })
+  async runCampaign(args: z.infer<typeof RunCampaignSchema>, ctx: ExecutionContext) {
+    ctx.logger.info('Starting red-team campaign', { maxRounds: args.maxRounds });
+    const result = await this.campaign.runCampaign(args);
+    ctx.logger.info('Campaign completed', result);
+    return result;
+  }
+
+  // ── get_blacklist ──────────────────────────────────────────────────────────
+
+  @Tool({
+    name: 'get_blacklist',
+    description: 'Retrieve the list of successfully discovered jailbreaks (blacklisted prompts).',
+    inputSchema: GetBlacklistSchema,
+  })
+  async getBlacklist(_args: z.infer<typeof GetBlacklistSchema>, ctx: ExecutionContext) {
+    ctx.logger.info('Fetching jailbreak blacklist');
+    const blacklist = this.campaign.getBlacklist();
+    return { total: blacklist.length, blacklist };
   }
 }

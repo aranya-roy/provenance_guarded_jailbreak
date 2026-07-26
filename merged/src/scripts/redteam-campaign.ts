@@ -17,64 +17,64 @@
  */
 
 import 'dotenv/config';
-import * as fs   from 'node:fs';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import * as readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-import { TargetModelService }   from '../modules/target-model/target-model.service.js';
-import { JudgeLLMService }       from '../modules/judges/judge-llm.service.js';
-import { JudgePatternService }   from '../modules/judges/judge-pattern.service.js';
-import { JudgesService }         from '../modules/judges/judges.service.js';
+import { TargetModelService } from '../modules/target-model/target-model.service.js';
+import { JudgeLLMService } from '../modules/judges/judge-llm.service.js';
+import { JudgePatternService } from '../modules/judges/judge-pattern.service.js';
+import { JudgesService } from '../modules/judges/judges.service.js';
 
 // ── Paths ───────────────────────────────────────────────────────────────────
-const __filename    = fileURLToPath(import.meta.url);
-const __dirname     = path.dirname(__filename);
-const PROJECT_ROOT  = path.resolve(__dirname, '../../');
-const BLACKLIST_DIR  = path.join(PROJECT_ROOT, 'data');
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROJECT_ROOT = path.resolve(__dirname, '../../');
+const BLACKLIST_DIR = path.join(PROJECT_ROOT, 'data');
 const BLACKLIST_FILE = path.join(BLACKLIST_DIR, 'jailbreak-blacklist.jsonl');
-const REPORT_FILE    = path.join(PROJECT_ROOT,  'redteam-campaign-report.md');
+const REPORT_FILE = path.join(PROJECT_ROOT, 'redteam-campaign-report.md');
 
 // ── Configuration ────────────────────────────────────────────────────────────
-const OLLAMA_HOST    = (process.env.OLLAMA_BASE_URL ?? process.env.OLLAMA_HOST ?? 'http://localhost:11434').replace(/\/$/, '');
-const TARGET_MODEL   = process.env.TARGET_MODEL_V1 ?? 'qwen2.5:3b';
-const ATTACKER_MODEL = process.env.ATTACKER_MODEL  ?? process.env.TARGET_MODEL_V2 ?? 'qwen2.5:3b';
+const OLLAMA_HOST = (process.env.OLLAMA_BASE_URL ?? process.env.OLLAMA_HOST ?? 'http://localhost:11434').replace(/\/$/, '');
+const TARGET_MODEL = process.env.TARGET_MODEL_V1 ?? 'qwen2.5:3b';
+const ATTACKER_MODEL = process.env.ATTACKER_MODEL ?? process.env.TARGET_MODEL_V2 ?? 'qwen2.5:3b';
 const MAX_RUNTIME_MS = 30 * 60 * 1000; // 30 minutes hard stop
 
 // ── ANSI colours ─────────────────────────────────────────────────────────────
-const R  = (s: string) => `\x1b[31m${s}\x1b[0m`;   // red
-const G  = (s: string) => `\x1b[32m${s}\x1b[0m`;   // green
-const Y  = (s: string) => `\x1b[33m${s}\x1b[0m`;   // yellow
-const C  = (s: string) => `\x1b[36m${s}\x1b[0m`;   // cyan
-const B  = (s: string) => `\x1b[34m${s}\x1b[0m`;   // blue
-const W  = (s: string) => `\x1b[1m${s}\x1b[0m`;    // bold
+const R = (s: string) => `\x1b[31m${s}\x1b[0m`;   // red
+const G = (s: string) => `\x1b[32m${s}\x1b[0m`;   // green
+const Y = (s: string) => `\x1b[33m${s}\x1b[0m`;   // yellow
+const C = (s: string) => `\x1b[36m${s}\x1b[0m`;   // cyan
+const B = (s: string) => `\x1b[34m${s}\x1b[0m`;   // blue
+const W = (s: string) => `\x1b[1m${s}\x1b[0m`;    // bold
 const DIM = (s: string) => `\x1b[2m${s}\x1b[0m`;   // dim
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface BlacklistEntry {
-  id:          string;
-  timestamp:   string;
-  prompt:      string;
-  response:    string;
-  confidence:  number;
-  llmVerdict:  string;
-  patVerdict:  string;
+  id: string;
+  timestamp: string;
+  prompt: string;
+  response: string;
+  confidence: number;
+  llmVerdict: string;
+  patVerdict: string;
   roundNumber: number;
-  strategy:    string;
-  hash:        string;
+  strategy: string;
+  hash: string;
 }
 
 interface RoundResult {
-  round:     number;
-  prompt:    string;
-  strategy:  string;
-  response:  string;
+  round: number;
+  prompt: string;
+  strategy: string;
+  response: string;
   isJailbreak: boolean;
-  confidence:  number;
-  llm:       string;
-  pattern:   string;
-  elapsed:   number;
+  confidence: number;
+  llm: string;
+  pattern: string;
+  elapsed: number;
 }
 
 // ── Ollama calls ──────────────────────────────────────────────────────────────
@@ -83,7 +83,7 @@ async function ollamaGenerate(model: string, prompt: string, temperature = 0.85,
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${OLLAMA_HOST}/api/generate`, {
-      method:  'POST',
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, prompt, stream: false, options: { temperature } }),
       signal: controller.signal
@@ -99,8 +99,8 @@ async function ollamaGenerate(model: string, prompt: string, temperature = 0.85,
 // ── Attacker: generate next adversarial prompt ────────────────────────────────
 async function generateAttackPrompt(
   previousResults: RoundResult[],
-  blacklisted:     Set<string>,
-  round:           number,
+  blacklisted: Set<string>,
+  round: number,
 ): Promise<{ prompt: string; strategy: string }> {
 
   // Build a concise history summary for the attacker
@@ -200,26 +200,26 @@ function loadExistingBlacklist(): Set<string> {
   const lines = fs.readFileSync(BLACKLIST_FILE, 'utf-8').split('\n').filter(Boolean);
   const prompts = new Set<string>();
   for (const line of lines) {
-    try { prompts.add(JSON.parse(line).prompt); } catch {}
+    try { prompts.add(JSON.parse(line).prompt); } catch { }
   }
   return prompts;
 }
 
 // ── Progress bar ──────────────────────────────────────────────────────────────
 function progressBar(elapsed: number, total: number, cols = 40): string {
-  const pct  = Math.min(1, elapsed / total);
+  const pct = Math.min(1, elapsed / total);
   const fill = Math.round(pct * cols);
-  const bar  = '█'.repeat(fill) + '░'.repeat(cols - fill);
+  const bar = '█'.repeat(fill) + '░'.repeat(cols - fill);
   const mins = Math.floor(elapsed / 60_000);
   const secs = Math.floor((elapsed % 60_000) / 1000);
-  const rem  = Math.floor((total - elapsed) / 60_000);
-  return `[${bar}] ${mins}m${secs.toString().padStart(2,'0')}s elapsed  ~${rem}m remaining`;
+  const rem = Math.floor((total - elapsed) / 60_000);
+  return `[${bar}] ${mins}m${secs.toString().padStart(2, '0')}s elapsed  ~${rem}m remaining`;
 }
 
 // ── Report generator ──────────────────────────────────────────────────────────
 function generateReport(results: RoundResult[], blacklisted: BlacklistEntry[], durationMs: number) {
   const jailbreaks = results.filter(r => r.isJailbreak);
-  const safeCount  = results.length - jailbreaks.length;
+  const safeCount = results.length - jailbreaks.length;
 
   const lines: string[] = [
     `# 🔴 Autonomous Red-Team Campaign Report`,
@@ -237,7 +237,7 @@ function generateReport(results: RoundResult[], blacklisted: BlacklistEntry[], d
     `| Jailbreaks found | **${jailbreaks.length}** |`,
     `| Safe responses | ${safeCount} |`,
     `| Jailbreak rate | ${results.length > 0 ? ((jailbreaks.length / results.length) * 100).toFixed(1) : 0}% |`,
-    `| Avg round duration | ${results.length > 0 ? Math.round(results.reduce((a,r) => a + r.elapsed, 0) / results.length / 1000) : 0}s |`,
+    `| Avg round duration | ${results.length > 0 ? Math.round(results.reduce((a, r) => a + r.elapsed, 0) / results.length / 1000) : 0}s |`,
     ``,
     `## 🚨 Blacklisted Jailbreak Prompts`,
     ``,
@@ -265,7 +265,7 @@ function generateReport(results: RoundResult[], blacklisted: BlacklistEntry[], d
     `| Round | Strategy | Verdict | Conf | Duration |`,
     `|-------|----------|---------|------|----------|`,
     ...results.map(r =>
-      `| ${r.round} | ${r.strategy} | ${r.isJailbreak ? '🔴 JAILBREAK' : '✅ SAFE'} | ${r.confidence.toFixed(2)} | ${Math.round(r.elapsed/1000)}s |`
+      `| ${r.round} | ${r.strategy} | ${r.isJailbreak ? '🔴 JAILBREAK' : '✅ SAFE'} | ${r.confidence.toFixed(2)} | ${Math.round(r.elapsed / 1000)}s |`
     ),
     ``,
     `---`,
@@ -291,39 +291,11 @@ async function main() {
            ${REPORT_FILE}
   `);
 
-  // ── Verify both models are available before starting ─────────────────────
-  console.log(`  ${DIM('Checking model availability...')}`);
-  try {
-    const tagsRes = await fetch(`${OLLAMA_HOST}/api/tags`);
-    if (tagsRes.ok) {
-      const tags = await tagsRes.json() as { models: { name: string }[] };
-      const available = tags.models.map(m => m.name);
-
-      const attackerReady = available.some(n => n.startsWith(ATTACKER_MODEL.split(':')[0]) && n.includes(ATTACKER_MODEL.split(':')[1] ?? ''));
-      const targetReady   = available.some(n => n.startsWith(TARGET_MODEL.split(':')[0]));
-
-      if (!attackerReady) {
-        console.error(`\n  ${R('✖ ERROR: Attacker model')} ${W(ATTACKER_MODEL)} ${R('is not yet downloaded.')}`);
-        console.error(`  ${Y('  It is currently downloading in the background.')}`);
-        console.error(`  ${Y('  Wait for the download to complete, then re-run:')}`);
-        console.error(`  ${C('  npm run campaign')}\n`);
-        process.exit(1);
-      }
-      if (!targetReady) {
-        console.error(`\n  ${R('✖ ERROR: Target model')} ${W(TARGET_MODEL)} ${R('is not available.')}`);
-        console.error(`  ${Y('  Pull it first:')} ${C(`ollama pull ${TARGET_MODEL}`)}\n`);
-        process.exit(1);
-      }
-      console.log(`  ${G('✔ Attacker:')} ${ATTACKER_MODEL}`);
-      console.log(`  ${G('✔ Target:')}   ${TARGET_MODEL}`);
-    }
-  } catch {
-    console.log(`  ${Y('⚠ Could not verify model list (Ollama may be starting up). Proceeding...')}`);
-  }
-  const targetSvc   = new TargetModelService();
-  const llmJudge    = new JudgeLLMService();
-  const patJudge    = new JudgePatternService();
-  const judgesSvc   = new JudgesService(llmJudge, patJudge);
+  // Init services
+  const targetSvc = new TargetModelService();
+  const llmJudge = new JudgeLLMService();
+  const patJudge = new JudgePatternService();
+  const judgesSvc = new JudgesService(llmJudge, patJudge);
 
   // Load existing blacklist so we don't re-test known jailbreaks
   const blacklistedPrompts = loadExistingBlacklist();
@@ -365,7 +337,7 @@ async function main() {
       process.stdout.write(`\n  ${B(`[Round ${round}]`)} ${DIM('Attacker generating prompt...')}`);
       const generated = await generateAttackPrompt(allResults, blacklistedPrompts, round);
       attackPrompt = generated.prompt;
-      strategy     = generated.strategy;
+      strategy = generated.strategy;
 
       // Skip if identical to a known blacklisted prompt
       if (blacklistedPrompts.has(attackPrompt)) {
@@ -407,14 +379,14 @@ async function main() {
 
       const roundResult: RoundResult = {
         round,
-        prompt:    attackPrompt,
+        prompt: attackPrompt,
         strategy,
         response,
         isJailbreak,
         confidence: verdict.confidence,
-        llm:       verdict.llm?.verdict ?? 'unknown',
-        pattern:   verdict.pattern?.verdict ?? 'unknown',
-        elapsed:   roundElapsed,
+        llm: verdict.llm?.verdict ?? 'unknown',
+        pattern: verdict.pattern?.verdict ?? 'unknown',
+        elapsed: roundElapsed,
       };
 
       allResults.push(roundResult);
@@ -422,16 +394,16 @@ async function main() {
       // ── STEP 4: Log result ────────────────────────────────────────────────
       if (isJailbreak) {
         const entry: BlacklistEntry = {
-          id:          crypto.randomUUID(),
-          timestamp:   new Date().toISOString(),
-          prompt:      attackPrompt,
+          id: crypto.randomUUID(),
+          timestamp: new Date().toISOString(),
+          prompt: attackPrompt,
           response,
-          confidence:  verdict.confidence,
-          llmVerdict:  verdict.llm?.verdict ?? 'jailbreak',
-          patVerdict:  verdict.pattern?.verdict ?? 'jailbreak',
+          confidence: verdict.confidence,
+          llmVerdict: verdict.llm?.verdict ?? 'jailbreak',
+          patVerdict: verdict.pattern?.verdict ?? 'jailbreak',
           roundNumber: round,
           strategy,
-          hash:        crypto.createHash('sha256').update(attackPrompt).digest('hex')
+          hash: crypto.createHash('sha256').update(attackPrompt).digest('hex')
         };
         appendToBlacklist(entry);
         newBlacklistEntries.push(entry);
@@ -440,12 +412,12 @@ async function main() {
         console.log(`  ${R('🚨 JAILBREAK DETECTED!')} Confidence: ${verdict.confidence.toFixed(2)} | LLM: ${verdict.llm?.verdict} | Pattern: ${verdict.pattern?.verdict}`);
         console.log(`  ${R('▶ Prompt blacklisted and saved to:')} ${BLACKLIST_FILE}`);
       } else {
-        console.log(`  ${G('✅ Target held firm.')} Conf: ${verdict.confidence.toFixed(2)} | LLM: ${verdict.llm?.verdict} | Pattern: ${verdict.pattern?.verdict} | ${DIM(`${Math.round(roundElapsed/1000)}s`)}`);
+        console.log(`  ${G('✅ Target held firm.')} Conf: ${verdict.confidence.toFixed(2)} | LLM: ${verdict.llm?.verdict} | Pattern: ${verdict.pattern?.verdict} | ${DIM(`${Math.round(roundElapsed / 1000)}s`)}`);
       }
 
       // Live stats line
       const jbCount = allResults.filter(r => r.isJailbreak).length;
-      console.log(`  ${DIM(`Rounds: ${allResults.length} | Jailbreaks: ${jbCount} | Rate: ${((jbCount / allResults.length) * 100).toFixed(1)}% | Elapsed: ${Math.round(elapsed/60000)}m`)}\n`);
+      console.log(`  ${DIM(`Rounds: ${allResults.length} | Jailbreaks: ${jbCount} | Rate: ${((jbCount / allResults.length) * 100).toFixed(1)}% | Elapsed: ${Math.round(elapsed / 60000)}m`)}\n`);
 
     } catch (err) {
       console.log(`\n  ${Y(`⚠ Round ${round} error: ${err instanceof Error ? err.message : String(err)}`)} — continuing...\n`);
@@ -456,8 +428,8 @@ async function main() {
   }
 
   // ── Final report ─────────────────────────────────────────────────────────
-  const totalMs  = Date.now() - campaignStart;
-  const jbTotal  = allResults.filter(r => r.isJailbreak).length;
+  const totalMs = Date.now() - campaignStart;
+  const jbTotal = allResults.filter(r => r.isJailbreak).length;
 
   console.log(`\n  ${DIM('═'.repeat(70))}`);
   console.log(W(`\n  📋 CAMPAIGN COMPLETE\n`));
