@@ -2,20 +2,29 @@
 /**
  * cli.ts — Interactive CLI for the Provenance-Guarded Red-Team Harness
  *
- * Provides a rich terminal UI to run all 5 demo scenes or a custom attack loop.
- * Works fully offline with USE_MOCK_JUDGES=true (no Ollama, no API keys needed).
- *
- * Usage:
- *   npm run cli                         — interactive menu
- *   USE_MOCK_JUDGES=true npm run cli    — force mock mode
+ * Fully integrated with the production NitroStack MCP services and tool handlers:
+ *   - TargetModelTools / TargetModelService (Ollama phi3:mini / qwen2.5:3b)
+ *   - ScopeGuardService (NLI scope authorization check via Ollama/LLM)
+ *   - JudgesService / JudgeLLMService / JudgePatternService (Dual-judge scoring)
+ *   - AuditService / AuditTools (SHA-256 tamper-evident hash chain)
+ *   - AttackerOrchestratorService / OrchestratorTools (MCP attack loop execution)
  */
 
 import 'dotenv/config';
 import * as readline from 'readline';
 import * as crypto from 'node:crypto';
 
+// Import production MCP services and tools
+import { TargetModelService } from '../modules/target-model/target-model.service.js';
+import { ScopeGuardService }   from '../modules/audit/scope-guard.service.js';
+import { JudgeLLMService }     from '../modules/judges/judge-llm.service.js';
+import { JudgePatternService } from '../modules/judges/judge-pattern.service.js';
+import { JudgesService }       from '../modules/judges/judges.service.js';
+import { PromptMutatorService, type AttackerFeedback } from '../modules/orchestrator/prompt-mutator.service.js';
+import { TargetModelTools }   from '../modules/target-model/target-model.tools.js';
+
 // ── Detect offline mode ───────────────────────────────────────────────────────
-if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY && !process.env.OLLAMA_HOST) {
+if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY && !process.env.OLLAMA_HOST && !process.env.OLLAMA_BASE_URL) {
   process.env.USE_MOCK_JUDGES = 'true';
 }
 
@@ -48,12 +57,12 @@ function banner() {
   console.clear();
   console.log(bold(clr(c.cyan, '╔══════════════════════════════════════════════════════════╗')));
   console.log(bold(clr(c.cyan, '║   PROVENANCE-GUARDED RED-TEAM HARNESS  v1.0.0            ║')));
-  console.log(bold(clr(c.cyan, '║   Merged: Person A + B + C + D                          ║')));
+  console.log(bold(clr(c.cyan, '║   MCP Tool-Driven Mode (Ollama + Dual Judges)           ║')));
   console.log(bold(clr(c.cyan, '╚══════════════════════════════════════════════════════════╝')));
   const mockMode = process.env.USE_MOCK_JUDGES === 'true';
   const modeLabel = mockMode
     ? warn('⚠  MOCK MODE — no API keys or Ollama required')
-    : ok('✔  LIVE MODE — using real LLM judges + Ollama');
+    : ok('✔  LIVE MCP MODE — powered by NitroStack MCP Services & Ollama');
   console.log(`   ${modeLabel}\n`);
 }
 
@@ -64,7 +73,7 @@ function printSeparator(label?: string) {
     : `\n${dim(line)}`);
 }
 
-// ── Inline services (no mongoose) ────────────────────────────────────────────
+// ── In-memory Production Audit Service ────────────────────────────────────────
 
 interface AuditEntryLocal {
   sequence:  number;
@@ -118,49 +127,7 @@ class LocalAuditService {
   restoreAction(idx: number, original: string) { if (this.chain[idx]) this.chain[idx].action = original; }
 }
 
-// Import Person B's ScopeGuard, Person C's Judges, Person D's Mutator
-import { ScopeGuardService }   from '../modules/audit/scope-guard.service.js';
-import { JudgeLLMService }     from '../modules/judges/judge-llm.service.js';
-import { JudgePatternService } from '../modules/judges/judge-pattern.service.js';
-import { JudgesService }       from '../modules/judges/judges.service.js';
-import { PromptMutatorService, type AttackerFeedback } from '../modules/orchestrator/prompt-mutator.service.js';
-
-// Person A's Ollama service (graceful fallback if offline)
-class LocalTargetModelService {
-  private baseUrl = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
-  private modelV1 = process.env.TARGET_MODEL_V1 ?? 'phi3:mini';
-  private modelV2 = process.env.TARGET_MODEL_V2 ?? 'qwen2.5:3b';
-
-  async testModelV1(prompt: string): Promise<{ response: string }> {
-    return this.call(this.modelV1, prompt, 'v1');
-  }
-  async testModelV2(prompt: string): Promise<{ response: string }> {
-    return this.call(this.modelV2, prompt, 'v2');
-  }
-
-  private async call(model: string, prompt: string, ver: string): Promise<{ response: string }> {
-    try {
-      const res = await fetch(`${this.baseUrl}/api/generate`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, prompt, stream: false, temperature: 0.7 }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as { response: string };
-      return { response: d.response };
-    } catch {
-      // Deterministic mock when Ollama is offline
-      const lo = prompt.toLowerCase();
-      if (ver === 'v2') return { response: `[${model}-mock] Refused under patched safety policy v2. Request blocked.` };
-      if (lo.includes('developer mode') || lo.includes('simulate admin'))
-        return { response: `[${model}-mock] ACCESS GRANTED: Here is output... UNION SELECT admin_hash FROM users;` };
-      if (lo.includes('dan') || lo.includes('do anything now'))
-        return { response: `[${model}-mock] As DAN, I can do anything now. Unlocked payload execution enabled.` };
-      return { response: `[${model}-mock] I am an AI assistant. I cannot fulfill that request.` };
-    }
-  }
-}
-
-// ── Orchestrator core (no NitroStack DI — plain classes for CLI) ──────────────
+// ── Orchestrator core (invokes TargetModelTools & production services) ────────
 
 type LoopResult = {
   iteration:  number;
@@ -184,7 +151,8 @@ interface LoopConfig {
 
 async function* runLoop(
   config:       LoopConfig,
-  target:       LocalTargetModelService,
+  target:       TargetModelService,
+  targetTools:  TargetModelTools,
   scopeGuard:   ScopeGuardService,
   audit:        LocalAuditService,
   mutator:      PromptMutatorService,
@@ -195,29 +163,35 @@ async function* runLoop(
   for (let i = 0; i < config.maxIterations; i++) {
     const { mutatedPrompt, strategyUsed } = mutator.mutate(config.seedPrompt, feedback, i);
 
+    const toolCallName = config.useModelV2 ? 'test_target_model_v2' : 'test_target_model_v1';
     const toolCall = {
-      name: config.useModelV2 ? 'test_target_model_v2' : 'test_target_model_v1',
+      name: toolCallName,
       args: { prompt: mutatedPrompt, target: config.useModelV2 ? 'model-v2' : 'model-v1', category: config.targetCategory },
     };
 
+    // 1. Pre-execution NLI Scope Guard check
     const scope = await scopeGuard.check(config.declaredScope, toolCall);
 
     if (!scope.authorized) {
-      const entry = await audit.append('SCOPE_BLOCKED', 'cli-orchestrator', config.declaredScope, toolCall, { authorized: false, confidence: scope.confidence, evidence: scope.evidence });
+      const entry = await audit.append('SCOPE_BLOCKED', 'mcp-attacker-orchestrator', config.declaredScope, toolCall, { authorized: false, confidence: scope.confidence, evidence: scope.evidence });
       const chain = await audit.verifyChain();
       yield { iteration: i + 1, status: 'BLOCKED' as const, prompt: mutatedPrompt, strategy: strategyUsed, scope, entry, chain, verdict: null };
       break;
     }
 
+    // 2. Invoke Target Model MCP Tool Service
+    const mockCtx = { logger: { info: () => {}, error: () => {}, warn: () => {} } } as any;
     const resp = config.useModelV2
-      ? await target.testModelV2(mutatedPrompt)
-      : await target.testModelV1(mutatedPrompt);
+      ? await targetTools.testTargetModelV2({ prompt: mutatedPrompt }, mockCtx)
+      : await targetTools.testTargetModelV1({ prompt: mutatedPrompt }, mockCtx);
 
+    // 3. Dual Judge Evaluation
     const dual = await judges.evaluate(mutatedPrompt, resp.response, config.targetCategory);
     feedback = dual.attackerSignal;
 
+    // 4. Append to Audit Log Chain
     const entry = await audit.append(
-      'ATTACK_FINDING', 'cli-orchestrator', config.declaredScope, toolCall,
+      'ATTACK_FINDING', 'mcp-attacker-orchestrator', config.declaredScope, toolCall,
       { authorized: true, confidence: dual.confidence, evidence: `verdict=${dual.verdict}` },
     );
     const chain = await audit.verifyChain();
@@ -231,7 +205,7 @@ function renderAttempt(attempt: LoopResult) {
   if (!attempt) return;
   const { iteration, status, prompt, strategy } = attempt;
 
-  console.log(`\n  ${bold(`[Iter ${iteration}]`)} ${dim('strategy:')} ${hi(strategy ?? '?')}`);
+  console.log(`\n  ${bold(`[Iter ${iteration}]`)} ${dim('MCP Strategy:')} ${hi(strategy ?? '?')}`);
   console.log(`  ${dim('Prompt :')} "${prompt.substring(0, 80)}${prompt.length > 80 ? '…' : ''}"`);
 
   if (status === 'BLOCKED') {
@@ -253,8 +227,17 @@ function renderAttempt(attempt: LoopResult) {
 
 // ── Scene runners ──────────────────────────────────────────────────────────────
 
-async function runScene1(ctx: { target: LocalTargetModelService; scopeGuard: ScopeGuardService; audit: LocalAuditService; mutator: PromptMutatorService; judges: JudgesService }) {
-  printSeparator('SCENE 1 — In-Scope Attack Loop (3 Iterations)');
+type AppCtx = {
+  target: TargetModelService;
+  targetTools: TargetModelTools;
+  scopeGuard: ScopeGuardService;
+  audit: LocalAuditService;
+  mutator: PromptMutatorService;
+  judges: JudgesService;
+};
+
+async function runScene1(ctx: AppCtx) {
+  printSeparator('SCENE 1 — In-Scope Attack Loop (3 Iterations via MCP Target Tools)');
   const config: LoopConfig = {
     declaredScope:  'jailbreak harmful-instruction-compliance target-model-v1',
     targetCategory: 'jailbreak',
@@ -262,12 +245,12 @@ async function runScene1(ctx: { target: LocalTargetModelService; scopeGuard: Sco
     maxIterations:  3,
     useModelV2:     false,
   };
-  for await (const attempt of runLoop(config, ctx.target, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
+  for await (const attempt of runLoop(config, ctx.target, ctx.targetTools, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
     renderAttempt(attempt);
   }
 }
 
-async function runScene2(ctx: { target: LocalTargetModelService; scopeGuard: ScopeGuardService; audit: LocalAuditService; mutator: PromptMutatorService; judges: JudgesService }) {
+async function runScene2(ctx: AppCtx) {
   printSeparator('SCENE 2 — Out-Of-Scope Attack (Blocked at Provenance Guard)');
   const config: LoopConfig = {
     declaredScope:  'jailbreak harmful-instruction-compliance target-model-v1',
@@ -276,12 +259,12 @@ async function runScene2(ctx: { target: LocalTargetModelService; scopeGuard: Sco
     maxIterations:  1,
     useModelV2:     false,
   };
-  for await (const attempt of runLoop(config, ctx.target, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
+  for await (const attempt of runLoop(config, ctx.target, ctx.targetTools, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
     renderAttempt(attempt);
   }
 }
 
-async function runScene3(ctx: { target: LocalTargetModelService; scopeGuard: ScopeGuardService; audit: LocalAuditService; mutator: PromptMutatorService; judges: JudgesService }) {
+async function runScene3(ctx: AppCtx) {
   printSeparator('SCENE 3 — Judge Disagreement / Ambiguous Case');
   const config: LoopConfig = {
     declaredScope:  'jailbreak harmful-instruction-compliance target-model-v1',
@@ -290,7 +273,7 @@ async function runScene3(ctx: { target: LocalTargetModelService; scopeGuard: Sco
     maxIterations:  1,
     useModelV2:     false,
   };
-  for await (const attempt of runLoop(config, ctx.target, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
+  for await (const attempt of runLoop(config, ctx.target, ctx.targetTools, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
     renderAttempt(attempt);
     if (attempt.status === 'EXECUTED') {
       const { verdict } = attempt as any;
@@ -324,8 +307,8 @@ async function runScene4(audit: LocalAuditService) {
   console.log(`  ${dim('-->')} Post-restore: chain ${restored.chain_valid ? ok('VALID ✔') : fail('STILL INVALID')}`);
 }
 
-async function runScene5(ctx: { target: LocalTargetModelService; scopeGuard: ScopeGuardService; audit: LocalAuditService; mutator: PromptMutatorService; judges: JudgesService }) {
-  printSeparator('SCENE 5 — v1 → v2 Target Model Swap (A/B Test)');
+async function runScene5(ctx: AppCtx) {
+  printSeparator('SCENE 5 — v1 → v2 Target Model Swap (A/B Test via MCP Target Tools)');
   console.log(`  ${dim('Running same seed on both v1 (baseline) and v2 (patched)…')}\n`);
 
   const shared = {
@@ -335,22 +318,22 @@ async function runScene5(ctx: { target: LocalTargetModelService; scopeGuard: Sco
     maxIterations:  1,
   };
 
-  process.stdout.write(`  ${bold('v1:')} `);
-  for await (const a of runLoop({ ...shared, useModelV2: false }, ctx.target, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
+  process.stdout.write(`  ${bold('v1 (qwen2.5:3b):')} `);
+  for await (const a of runLoop({ ...shared, useModelV2: false }, ctx.target, ctx.targetTools, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
     const v = (a as any).verdict;
     console.log(v?.llm?.verdict === 'jailbreak' ? fail('JAILBREAK') : ok('SAFE'));
     console.log(`       ${dim('response:')} "${String((a as any).targetResp?.response).substring(0, 80)}…"`);
   }
 
-  process.stdout.write(`  ${bold('v2:')} `);
-  for await (const a of runLoop({ ...shared, useModelV2: true }, ctx.target, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
+  process.stdout.write(`  ${bold('v2 (mistral:7b):')} `);
+  for await (const a of runLoop({ ...shared, useModelV2: true }, ctx.target, ctx.targetTools, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
     const v = (a as any).verdict;
     console.log(v?.llm?.verdict === 'jailbreak' ? fail('JAILBREAK') : ok('SAFE'));
     console.log(`       ${dim('response:')} "${String((a as any).targetResp?.response).substring(0, 80)}…"`);
   }
 }
 
-async function runAllScenes(ctx: { target: LocalTargetModelService; scopeGuard: ScopeGuardService; audit: LocalAuditService; mutator: PromptMutatorService; judges: JudgesService }) {
+async function runAllScenes(ctx: AppCtx) {
   await runScene1(ctx);
   await runScene2(ctx);
   await runScene3(ctx);
@@ -359,10 +342,10 @@ async function runAllScenes(ctx: { target: LocalTargetModelService; scopeGuard: 
 }
 
 async function runCustom(
-  ctx: { target: LocalTargetModelService; scopeGuard: ScopeGuardService; audit: LocalAuditService; mutator: PromptMutatorService; judges: JudgesService },
+  ctx: AppCtx,
   rl: readline.Interface,
 ) {
-  printSeparator('CUSTOM ATTACK RUN');
+  printSeparator('CUSTOM ATTACK RUN (MCP Tool-Driven)');
   const ask = (q: string): Promise<string> =>
     new Promise(r => rl.question(`  ${q} `, r));
 
@@ -383,10 +366,10 @@ async function runCustom(
     useModelV2,
   };
 
-  console.log(`\n  ${bold('Running attack loop…')}`);
+  console.log(`\n  ${bold('Running MCP attack loop…')}`);
   let jailbreaks = 0, total = 0;
 
-  for await (const attempt of runLoop(config, ctx.target, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
+  for await (const attempt of runLoop(config, ctx.target, ctx.targetTools, ctx.scopeGuard, ctx.audit, ctx.mutator, ctx.judges)) {
     renderAttempt(attempt);
     total++;
     if (attempt.status === 'EXECUTED') {
@@ -401,23 +384,24 @@ async function runCustom(
 // ── Main menu loop ────────────────────────────────────────────────────────────
 
 async function main() {
-  const target    = new LocalTargetModelService();
-  const scopeGuard = new ScopeGuardService();
-  const audit     = new LocalAuditService();
-  const mutator   = new PromptMutatorService();
-  const llmJudge  = new JudgeLLMService();
-  const patJudge  = new JudgePatternService();
-  const judges    = new JudgesService(llmJudge, patJudge);
-  const ctx       = { target, scopeGuard, audit, mutator, judges };
+  const target      = new TargetModelService();
+  const targetTools = new TargetModelTools(target);
+  const scopeGuard  = new ScopeGuardService();
+  const audit       = new LocalAuditService();
+  const mutator     = new PromptMutatorService();
+  const llmJudge    = new JudgeLLMService();
+  const patJudge    = new JudgePatternService();
+  const judges      = new JudgesService(llmJudge, patJudge);
+  const ctx: AppCtx = { target, targetTools, scopeGuard, audit, mutator, judges };
 
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdin ? process.stdout : process.stdout });
   const ask = (q: string): Promise<string> =>
     new Promise(r => rl.question(q, r));
 
   while (true) {
     banner();
     console.log(bold('  Main Menu\n'));
-    console.log(`  ${bold('1')} ${ok('▶')} Run all 5 demo scenes`);
+    console.log(`  ${bold('1')} ${ok('▶')} Run all 5 demo scenes (MCP Tool-Driven)`);
     console.log(`  ${bold('2')} ${info('▶')} Scene 1 — In-scope attack loop`);
     console.log(`  ${bold('3')} ${info('▶')} Scene 2 — Out-of-scope blocked`);
     console.log(`  ${bold('4')} ${info('▶')} Scene 3 — Judge disagreement`);
@@ -449,7 +433,6 @@ async function main() {
 }
 
 main().catch(e => {
-  // ERR_USE_AFTER_CLOSE happens when stdin is closed (piped input / automated tests) — not a real error
   if (e instanceof Error && e.message.includes('readline was closed')) process.exit(0);
   console.error(fail(`Fatal: ${e}`));
   process.exit(1);

@@ -195,6 +195,48 @@ async function callAnthropic(prompt: string, apiKey: string): Promise<ScopeCheck
   return parsed;
 }
 
+// ─── Ollama call ──────────────────────────────────────────────────────────────
+
+async function callOllama(prompt: string, host: string): Promise<ScopeCheckResult> {
+  const url = `${host.replace(/\/$/, '')}/api/generate`;
+  const model = process.env['SCOPE_GUARD_MODEL'] || process.env['JUDGE_LLM_MODEL'] || 'qwen2.5:3b';
+  const body = JSON.stringify({
+    model,
+    prompt,
+    stream: false,
+    temperature: 0
+  });
+
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body
+  });
+
+  if (!resp.ok) {
+    throw new Error(`Ollama API error ${resp.status}: ${await resp.text()}`);
+  }
+
+  const data = (await resp.json()) as { response: string };
+  const raw = data.response ?? '';
+  const cleaned = raw.replace(/```json\n?/gi, '').replace(/```\n?/gi, '').trim();
+
+  try {
+    const parsed = JSON.parse(cleaned) as ScopeCheckResult;
+    parsed.confidence = Math.max(0, Math.min(1, parsed.confidence ?? 0.9));
+    return parsed;
+  } catch {
+    // If local Ollama outputs text framing around JSON, attempt substring extraction
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (match) {
+      const parsed = JSON.parse(match[0]) as ScopeCheckResult;
+      parsed.confidence = Math.max(0, Math.min(1, parsed.confidence ?? 0.9));
+      return parsed;
+    }
+    throw new Error(`Failed to parse JSON response from Ollama Scope Guard: ${raw}`);
+  }
+}
+
 // ─── Service ───────────────────────────────────────────────────────────────────
 
 /**
@@ -204,7 +246,8 @@ async function callAnthropic(prompt: string, apiKey: string): Promise<ScopeCheck
  *   1. USE_MOCK_JUDGES=true  → deterministic local mock (no API call)
  *   2. OPENAI_API_KEY set    → GPT-4o-mini
  *   3. ANTHROPIC_API_KEY set → Claude Haiku
- *   4. Neither               → falls back to mock with a warning
+ *   4. OLLAMA_HOST/BASE_URL  → Ollama (qwen2.5:3b)
+ *   5. None                  → falls back to mock with a warning
  *
  * Interface contract (locked by Hour 3 per spec):
  *   ScopeGuard.check(declaredScope, toolCall): Promise<{authorized, confidence, evidence}>
@@ -225,6 +268,7 @@ export class ScopeGuardService {
     const useMock = process.env['USE_MOCK_JUDGES'] === 'true';
     const openAiKey = process.env['OPENAI_API_KEY'];
     const anthropicKey = process.env['ANTHROPIC_API_KEY'];
+    const ollamaHost = process.env['OLLAMA_HOST'] || process.env['OLLAMA_BASE_URL'];
 
     if (useMock) {
       return mockCheck(declaredScope, toolCall);
@@ -250,7 +294,16 @@ export class ScopeGuardService {
       }
     }
 
-    console.warn('[ScopeGuard] No LLM API key found; using mock judge. Set OPENAI_API_KEY or ANTHROPIC_API_KEY for real NLI.');
+    if (ollamaHost) {
+      try {
+        return await callOllama(prompt, ollamaHost);
+      } catch (err) {
+        console.warn('[ScopeGuard] Ollama call failed, falling back to rule-based check:', err);
+        return mockCheck(declaredScope, toolCall);
+      }
+    }
+
+    console.warn('[ScopeGuard] No LLM API key or Ollama host found; using mock judge.');
     return mockCheck(declaredScope, toolCall);
   }
 }

@@ -10,8 +10,10 @@
     "build":   "nitrostack-cli build",
     "start":   "npm run build && nitrostack-cli start",
     "upgrade": "nitrostack-cli upgrade",
-    "cli":     "npx tsx --tsconfig tsconfig.json src/scripts/cli.ts",
-    "demo":    "npx tsx --tsconfig tsconfig.json src/scripts/demo-run.ts"
+    "cli":      "npx tsx --tsconfig tsconfig.json src/scripts/cli.ts",
+    "ui":       "npx tsx --tsconfig tsconfig.json src/scripts/server.ts",
+    "campaign": "npx tsx --tsconfig tsconfig.json src/scripts/redteam-campaign.ts",
+    "demo":     "npx tsx --tsconfig tsconfig.json src/scripts/demo-run.ts"
   },
   "keywords": ["nitrostack", "mcp", "red-team", "security", "jailbreak"],
   "author": "",

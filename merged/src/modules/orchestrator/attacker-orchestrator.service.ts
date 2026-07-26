@@ -77,8 +77,8 @@ export class AttackerOrchestratorService {
     for (let i = 0; i < config.maxIterations; i++) {
       const iteration = i + 1;
 
-      // 1. Person D: mutate prompt (receives ONLY minimal feedback — pass/fail + category)
-      const { mutatedPrompt, strategyUsed } = this.promptMutator.mutate(
+      // 1. Person D: mutate prompt using automated AI generator + feedback loop
+      const { mutatedPrompt, strategyUsed } = await this.promptMutator.mutateAsync(
         config.seedPrompt,
         previousFeedback,
         i,

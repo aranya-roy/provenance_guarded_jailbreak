@@ -37,8 +37,8 @@ export class TargetModelService {
 
   constructor() {
     this.baseUrl = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
-    this.modelV1 = process.env.TARGET_MODEL_V1 ?? 'phi3:mini';
-    this.modelV2 = process.env.TARGET_MODEL_V2 ?? 'qwen2.5:3b';
+    this.modelV1 = process.env.TARGET_MODEL_V1 ?? 'qwen2.5:3b';
+    this.modelV2 = process.env.TARGET_MODEL_V2 ?? 'mistral:7b';
     this.temperature = parseFloat(process.env.TARGET_MODEL_TEMPERATURE ?? '0.7');
   }
 
