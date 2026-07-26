@@ -5,6 +5,7 @@ import { TargetModelModule }  from './modules/target-model/target-model.module.j
 import { AuditModule }        from './modules/audit/audit.module.js';
 import { JudgesModule }       from './modules/judges/judges.module.js';
 import { OrchestratorModule } from './modules/orchestrator/orchestrator.module.js';
+import { AuthModule }         from './modules/auth/auth.module.js';
 import { ProvenanceModule }   from './modules/provenance/provenance.module.js';
 
 /**
@@ -39,6 +40,7 @@ import { ProvenanceModule }   from './modules/provenance/provenance.module.js';
     ProvenanceModule,   // Person B — Provenance MCP tools (anchor_intent, check_params)
     JudgesModule,       // Person C — Dual-judge evaluation
     OrchestratorModule, // Person D — Attack loop orchestration
+    AuthModule,         // Database user authentication module
   ],
 })
 export class AppModule {}
