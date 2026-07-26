@@ -121,7 +121,12 @@ export class AuditService {
     const entry: AuditEntry = { ...draft, hash };
 
     if (isMongo) {
-      await AuditEntryModel.create(entry);
+      const { AppSettingsModel } = await import('./schemas/settings.schema.js');
+      const settings = await AppSettingsModel.findOne();
+      const retentionDays = settings?.logRetentionDays || 7;
+      
+      const expiresAt = new Date(Date.now() + retentionDays * 24 * 60 * 60 * 1000);
+      await AuditEntryModel.create({ ...entry, expiresAt });
     } else {
       this.inMemoryChain.push(entry);
     }
